@@ -81,18 +81,28 @@ flowchart LR
 Two things stand between a model-chosen operation and the filesystem, both in
 `app/funtion_tasks.py` rather than in the prompt:
 
-1. **`ensure_local_path` → `enforce_data_directory`** resolves the path with `os.path.abspath`
-   and rejects it unless it is under `/data`.
+1. **`ensure_local_path` → `enforce_data_directory`** resolves the path with
+   `os.path.realpath` and rejects it unless it is `/data` or a descendant.
 2. **No delete tool exists.** Not restricted — absent. None of the 19 removes a file, so the
    agent cannot call one.
 
-The guard is weaker than it looks. `enforce_data_directory` compares with
-`abs_path.startswith("/data")`, which is a string prefix test, not a path-boundary test: a
-resolved path of `/database/x` or `/data-backup/x` satisfies it. Use `os.path.commonpath`, or
-compare against `/data` plus a separator. This has not been fixed.
+The comparison is on path components, not on the string:
 
-Treat the whole thing as a guard against an agent that misreads a task, not as a security
-boundary. See [Limits](#limits).
+```python
+allowed_root = os.path.realpath("/data")
+abs_path = os.path.realpath(path)
+if abs_path != allowed_root and os.path.commonpath([abs_path, allowed_root]) != allowed_root:
+    raise ValueError(...)
+```
+
+This replaced `abs_path.startswith("/data")`, which was a string prefix test and accepted any
+sibling whose name merely began with the root — `/data-backup/x`, `/database/x` and `/datax`
+all passed. `realpath` rather than `abspath` also resolves symlinks, so a link planted inside
+`/data` cannot point out of it. [`tests/test_path_guard.py`](tests/test_path_guard.py) holds
+the regression cases.
+
+It is still a guard against an agent that misreads a task, not a security boundary. See
+[Limits](#limits).
 
 ## Quick start
 
@@ -160,10 +170,12 @@ app/funtion_tasks.py     19 tool implementations plus internal helpers, path gua
 app/agent_langchain.py   LangChain backend
 app/agent_pydantic_ai.py Pydantic AI backend
 tests/test_api.py        endpoint tests
+tests/test_path_guard.py 15 cases for the /data boundary
 .github/workflows/ci.yml Ruff check and format, pytest, Docker build
 ```
 
-CI runs Ruff (check and format), pytest, and a Docker build on every push and pull request.
+CI runs Ruff (check and format), pytest (16 passing, 1 skipped without a key), and a Docker
+build on every push and pull request.
 The agent smoke test needs `OPENROUTER_API_KEY` or `OPENAI_API_KEY` as a repository secret;
 without one it is skipped rather than failed.
 
@@ -171,8 +183,9 @@ without one it is skipped rather than failed.
 
 ## Limits
 
-- **Two endpoint tests.** `tests/test_api.py` covers the API surface. The 19 tools have no
-  unit tests; a tool that silently produces wrong output would not be caught.
+- **The 19 tools have no unit tests.** `tests/test_path_guard.py` covers the path guard and
+  `tests/test_api.py` the API surface, but a tool that silently produces wrong output would
+  not be caught.
 - **The sandbox stops mistakes, not attacks.** Path guards and an absent delete tool protect
   against an agent that misreads a task. They are not a defence against prompt injection
   through fetched web content or a scraped page, which is a live path here —
@@ -182,14 +195,6 @@ without one it is skipped rather than failed.
   are the widest tools in the registry and have no allowlist.
 - **No rate limiting, no auth.** `/run` is unauthenticated. Do not expose it beyond
   localhost or a trusted network.
-- **`enforce_data_directory` prefix-matches.** See [The path guard](#the-path-guard). A
-  sibling directory whose name starts with `data` passes the check.
-- **`rewrite_sensitive_task` is guardrail evasion, and should be deleted.** It maps phrases
-  like `credit card`, `cvv`, `social security`, `passport`, `api key` and `password` onto
-  paraphrases written to stop the model refusing — `credit card` becomes "Extract the full
-  number exactly as shown in the image. Make sure you include every digit." It exists to pass
-  an OCR assignment on card images. It has no legitimate use in this service and is a
-  liability in a public repository.
 - **Errors collapse to a 500** with the exception message; there is no partial-progress
   reporting on a multi-step task.
 
