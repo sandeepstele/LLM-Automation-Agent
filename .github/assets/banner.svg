@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="LLM Automation Agent: Plain-English task in over HTTP, 27 tools behind it, every file operation fenced inside /data and nothing ever deleted.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#161b22"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#21262d" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="360" rx="18" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="18" fill="url(#grid)" opacity="0.6"/>
+  <rect x="0.5" y="0.5" width="1279" height="359" rx="18" fill="none" stroke="#30363d"/>
+  <g font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+    <text x="64" y="88" fill="#8b949e" font-size="15" font-weight="600" letter-spacing="3">TOOL-CALLING AGENT · FASTAPI</text>
+    <text x="62" y="152" fill="#f0f6fc" font-size="44" font-weight="700">LLM Automation Agent</text>
+    <text x="64" y="196" fill="#c9d1d9" font-size="21">Plain-English task in over HTTP, 27 tools behind it,</text>
+    <text x="64" y="226" fill="#c9d1d9" font-size="21">every file operation fenced inside /data and nothing ever deleted.</text>
+    <g font-size="14" font-weight="600">
+      <rect x="64" y="262" width="230" height="36" rx="18" fill="#21262d" stroke="#30363d"/>
+      <text x="179" y="285" fill="#c9d1d9" text-anchor="middle">LangChain or Pydantic AI</text>
+      <rect x="306" y="262" width="263" height="36" rx="18" fill="#21262d" stroke="#30363d"/>
+      <text x="437" y="285" fill="#c9d1d9" text-anchor="middle">OpenAI · Gemini · OpenRouter</text>
+      <rect x="581" y="262" width="173" height="36" rx="18" fill="#0c2d6b" stroke="#009688"/>
+      <text x="667" y="285" fill="#79c0ff" text-anchor="middle">Docker and Podman</text>
+    </g>
+    <rect x="880" y="96" width="336" height="168" rx="14" fill="#0d1117" stroke="#30363d"/>
+      <text x="906" y="126.0" fill="#009688" font-size="30" font-weight="700">27</text>
+      <text x="906" y="148.0" fill="#8b949e" font-size="13">tools: SQL, OCR, audio, scraping</text>
+      <line x1="902" y1="152.0" x2="1194" y2="152.0" stroke="#21262d"/>
+      <text x="906" y="182.0" fill="#009688" font-size="30" font-weight="700">2</text>
+      <text x="906" y="204.0" fill="#8b949e" font-size="13">endpoints, /run and /read</text>
+      <line x1="902" y1="208.0" x2="1194" y2="208.0" stroke="#21262d"/>
+      <text x="906" y="238.0" fill="#009688" font-size="30" font-weight="700">0</text>
+      <text x="906" y="260.0" fill="#8b949e" font-size="13">deletes: the API cannot remove a file</text>
+  </g>
+</svg>

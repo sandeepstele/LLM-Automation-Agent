@@ -1,136 +1,185 @@
-# LLM Automation Agent
+<p align="center">
+  <img src=".github/assets/banner.svg" alt="LLM Automation Agent: plain-English task in over HTTP, 27 tools behind it, every file operation fenced inside /data" width="100%">
+</p>
 
-Execute plain-English tasks via an LLM-powered agent. No proxy — OpenAI, Gemini, or OpenRouter only.
+<p align="center">
+  <a href="https://github.com/sandeepstele/LLM-Automation-Agent/actions/workflows/ci.yml"><img src="https://github.com/sandeepstele/LLM-Automation-Agent/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Python_3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11">
+  <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/LangChain-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" alt="LangChain">
+  <img src="https://img.shields.io/badge/Pydantic_AI-E92063?style=for-the-badge&logo=pydantic&logoColor=white" alt="Pydantic AI">
+  <br>
+  <img src="https://img.shields.io/badge/LiteLLM-1C3C3C?style=for-the-badge&logo=openai&logoColor=white" alt="LiteLLM">
+  <img src="https://img.shields.io/badge/OpenRouter-6566F1?style=for-the-badge" alt="OpenRouter">
+  <img src="https://img.shields.io/badge/GPTCache-4B8BBE?style=for-the-badge" alt="GPTCache">
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker">
+  <img src="https://img.shields.io/badge/MIT-blue?style=for-the-badge" alt="MIT License">
+</p>
 
-[![CI](https://github.com/your-username/llm-proj-final/actions/workflows/ci.yml/badge.svg)](https://github.com/your-username/llm-proj-final/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+<p align="center">
+  <code>POST /run?task=Convert every Markdown file in /data/notes to HTML</code><br>
+  The agent picks the tools, runs them, and writes the output. It cannot touch a path outside<br>
+  <code>/data</code>, and there is no tool in the registry that deletes a file.
+</p>
 
-### Built with
-
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?logo=langchain&logoColor=white)](https://python.langchain.com/)
-[![LiteLLM](https://img.shields.io/badge/LiteLLM-1C3C3C?logo=openai&logoColor=white)](https://docs.litellm.ai/)
-[![OpenRouter](https://img.shields.io/badge/OpenRouter-1C3C3C)](https://openrouter.ai/)
-[![Pydantic AI](https://img.shields.io/badge/Pydantic_AI-E92063)](https://ai.pydantic.dev/)
-[![GPTCache](https://img.shields.io/badge/GPTCache-1C3C3C)](https://github.com/zilliztech/gpt-cache)
-[![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+<p align="center">
+  <a href="#what-it-does"><b>What it does</b></a> ·
+  <a href="#the-sandbox"><b>The sandbox</b></a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#configuration"><b>Configuration</b></a> ·
+  <a href="#limits"><b>Limits</b></a>
+</p>
 
 ---
 
-## Overview
+## What it does
 
-The **LLM Automation Agent** accepts plain-English task descriptions over an API, dispatches them to a tool-calling agent (LangChain or Pydantic AI), and returns results. Tools cover SQL (SQLite/DuckDB), OCR, image extraction, audio transcription, embeddings, web scraping, Markdown/HTML, CSV filtering, and more. All paths are restricted to `/data`; no file deletion. LLM calls use **OpenAI**, **Gemini**, or **OpenRouter** — no proxy.
+Two endpoints. A task goes in as English, a tool-calling agent plans and executes it, and the
+result lands on disk.
 
-## Features
+| Endpoint | Behaviour |
+|---|---|
+| `POST /run?task=<plain English>` | runs the agent. `{"status": "success", "message": "..."}`, or `500` with the error |
+| `GET /read?path=<path>` | reads a file under `/data` to verify output. `403` outside `/data`, `404` if missing |
 
-- **`POST /run?task=<plain-English>`** — Run the agent on a task. Returns `{ "status": "success", "message": "..." }` or `500` on error.
-- **`GET /read?path=<file path>`** — Read a file under `/data` to verify outputs (403 if outside `/data`, 404 if missing).
-- **Path guards** — All file I/O restricted to `/data` via `ensure_local_path` / `enforce_data_directory`.
-- **Dual backends** — **LangChain** (default) or **Pydantic AI** via `AGENT_BACKEND`.
-- **Optional GPTCache** — Cache LLM responses when `GPT_CACHE_ENABLED=true`.
-- **Docker** — Dockerfile and Podman-compatible; run with `OPENAI_API_KEY` or `OPENROUTER_API_KEY`.
+`/read` exists so a caller can check the agent's work without shell access to the container.
+
+### The 27 tools
+
+| Group | Tools |
+|---|---|
+| **Data** | SQLite and DuckDB queries, SQL over a database file, CSV filtering, JSON sort by keys, occurrence counting |
+| **Text** | LLM extraction of specific fields, Markdown to HTML, Prettier formatting, log-file processing |
+| **Vision and audio** | Tesseract OCR, image understanding via a multimodal model, image compression, audio transcription |
+| **Embeddings** | embed a file, find the N most similar texts, build a content index |
+| **Network** | fetch an API and save, scrape a webpage, download a file, clone a git repo and commit |
+
+### Two agent backends
+
+`AGENT_BACKEND` selects **LangChain** (default) or **Pydantic AI**. Both are given the same
+tool surface, so the same task can be run through either and compared — which is the useful
+part, because the two frameworks disagree about how strictly to validate tool arguments.
+
+```mermaid
+flowchart LR
+    T["POST /run<br/><i>plain English</i>"] --> A["agent<br/>LangChain | Pydantic AI"]
+    A -->|"tool call"| G["path guard<br/><i>ensure_local_path</i>"]
+    G -->|"inside /data"| X["27 tools"]
+    G -->|"outside"| E["rejected"]
+    X --> A
+    A --> R["result"]
+    A -.->|"optional"| C[("GPTCache")]
+```
+
+---
+
+## The sandbox
+
+Anything that executes model-chosen operations against a filesystem needs a boundary. This
+one is three rules, enforced in `app/funtion_tasks.py` rather than in the prompt:
+
+1. **`enforce_data_directory`** resolves every path and rejects anything outside `/data`
+   before the operation runs. Prompt wording cannot move it.
+2. **No delete tool exists.** Not restricted — absent. The agent cannot call what is not in
+   the registry.
+3. **Secrets come from the environment only.** `rewrite_sensitive_task` strips task text that
+   would push the agent toward credential handling.
+
+This is a boundary against a confused agent, not a hostile one. See [Limits](#limits).
+
+---
 
 ## Quick start
 
 ```bash
-git clone https://github.com/your-username/llm-proj-final.git
-cd llm-proj-final
-pip install uv
-uv venv
-source venv/bin/activate   # Windows: .\venv\Scripts\activate
+git clone https://github.com/sandeepstele/LLM-Automation-Agent.git
+cd LLM-Automation-Agent
+pip install uv && uv venv && source .venv/bin/activate
 uv pip install -r requirements.txt -r requirements-dev.txt
-```
 
-Set `OPENAI_API_KEY` or `OPENROUTER_API_KEY` (and `LITELLM_MODEL` if using OpenRouter). Use a `.env` in the project root or in `app/`.
-
-```bash
+export OPENAI_API_KEY=sk-...          # or OPENROUTER_API_KEY + LITELLM_MODEL
 cd app && uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-- **API:** `http://localhost:8000`
-- **Docs:** `http://localhost:8000/docs`
+API at `http://localhost:8000`, interactive docs at `/docs`.
+
+```bash
+curl -X POST "http://localhost:8000/run?task=Count%20the%20Wednesdays%20in%20/data/dates.txt"
+curl "http://localhost:8000/read?path=/data/dates-wednesdays.txt"
+```
+
+### Docker
+
+```bash
+docker build -t llm-automation-agent .
+docker run --rm -e OPENAI_API_KEY=$OPENAI_API_KEY -p 8000:8000 llm-automation-agent
+```
+
+With OpenRouter, or with Podman:
+
+```bash
+docker run --rm -e OPENROUTER_API_KEY=$OPENROUTER_API_KEY \
+  -e LITELLM_MODEL=openrouter/openai/gpt-4o-mini -p 8000:8000 llm-automation-agent
+
+podman run --rm -e OPENAI_API_KEY=$OPENAI_API_KEY -p 8000:8000 llm-automation-agent
+```
+
+---
 
 ## Configuration
 
 | Variable | Purpose |
-|----------|---------|
-| `OPENAI_API_KEY` | OpenAI API key (required for default OpenAI model). |
-| `OPENAI_API_BASE` | OpenAI API base URL (default: `https://api.openai.com/v1`). |
-| `GOOGLE_API_KEY` | Google API key when using Gemini models via LiteLLM. |
-| `LITELLM_MODEL` | Model string, e.g. `openai/gpt-4o-mini` (default) or `openrouter/openai/gpt-4o-mini`. |
-| `OPENROUTER_API_KEY` | Required when `LITELLM_MODEL` uses `openrouter/...`. |
-| `LANGCHAIN_TRACING_V2` | Set to `true` to enable LangSmith tracing. |
-| `LANGCHAIN_API_KEY` | LangSmith API key (when tracing enabled). |
-| `LANGCHAIN_PROJECT` | LangSmith project name (default: `llm-proj-final`). |
-| `GPT_CACHE_ENABLED` | Set to `true` to enable GPTCache for LangChain LLM calls. |
-| `AGENT_BACKEND` | `langchain` (default) or `pydantic_ai`. |
+|---|---|
+| `OPENAI_API_KEY` | OpenAI key, required for the default model |
+| `OPENAI_API_BASE` | API base URL, default `https://api.openai.com/v1` |
+| `GOOGLE_API_KEY` | Google key when using Gemini through LiteLLM |
+| `LITELLM_MODEL` | model string, default `openai/gpt-4o-mini`; `openrouter/...` to route |
+| `OPENROUTER_API_KEY` | required when `LITELLM_MODEL` starts with `openrouter/` |
+| `AGENT_BACKEND` | `langchain` (default) or `pydantic_ai` |
+| `GPT_CACHE_ENABLED` | `true` caches LLM responses through GPTCache |
+| `LANGCHAIN_TRACING_V2` | `true` enables LangSmith tracing |
+| `LANGCHAIN_API_KEY` | LangSmith key when tracing is on |
+| `LANGCHAIN_PROJECT` | LangSmith project name |
 
-## Docker
+A `.env` in the project root or in `app/` is read automatically. No proxy layer — calls go
+to OpenAI, Gemini or OpenRouter directly.
 
-```bash
-docker build -t llm-proj-final .
-docker run --rm -e OPENAI_API_KEY=$OPENAI_API_KEY -p 8000:8000 llm-proj-final
-```
+---
 
-With OpenRouter:
-
-```bash
-docker run --rm -e OPENROUTER_API_KEY=$OPENROUTER_API_KEY -e LITELLM_MODEL=openrouter/openai/gpt-4o-mini -p 8000:8000 llm-proj-final
-```
-
-Podman:
-
-```bash
-podman run --rm -e OPENAI_API_KEY=$OPENAI_API_KEY -p 8000:8000 llm-proj-final
-```
-
-## API
-
-| Endpoint | Description |
-|----------|-------------|
-| `POST /run?task=<plain-English>` | Run the agent on a task. Returns `{ "status": "success", "message": "..." }` or `500` on error. |
-| `GET /read?path=<file path>` | Read a file under `/data`. Returns `403` if path is outside `/data`, `404` if not found. |
-
-## CI
-
-GitHub Actions runs on push and pull requests: **Ruff** (check + format), **pytest**, and **Docker build**. The agent smoke test uses OpenRouter; add an `OPENROUTER_API_KEY` repository secret (or use `OPENAI_API_KEY` with OpenAI) to run it. If neither is set, the smoke test is skipped.
-
-See [.github/workflows/ci.yml](.github/workflows/ci.yml).
-
-## Project structure
+## Layout
 
 ```
-llm-proj-final/
-├── app/
-│   ├── main.py           # FastAPI app; /run, /read
-│   ├── config.py         # Env-based config (LiteLLM, LangSmith, GPTCache, AGENT_BACKEND)
-│   ├── funtion_tasks.py  # Tool implementations (path guards, no deletion)
-│   ├── agent_langchain.py
-│   ├── agent_pydantic_ai.py
-│   └── task_to_embed.txt
-├── tests/
-│   └── test_api.py
-├── .github/workflows/
-│   └── ci.yml
-├── Dockerfile
-├── pyproject.toml
-├── requirements.txt
-├── requirements-dev.txt
-└── README.md
+app/main.py              FastAPI app, /run and /read
+app/config.py            environment config: LiteLLM, LangSmith, GPTCache, backend select
+app/funtion_tasks.py     27 tool implementations, path guards
+app/agent_langchain.py   LangChain backend
+app/agent_pydantic_ai.py Pydantic AI backend
+tests/test_api.py        endpoint tests
+.github/workflows/ci.yml Ruff check and format, pytest, Docker build
 ```
 
-## Contributing
+CI runs Ruff (check and format), pytest, and a Docker build on every push and pull request.
+The agent smoke test needs `OPENROUTER_API_KEY` or `OPENAI_API_KEY` as a repository secret;
+without one it is skipped rather than failed.
 
-1. Fork the repository.
-2. Create a feature branch.
-3. Commit changes with meaningful messages.
-4. Open a pull request.
+---
 
-## License & credits
+## Limits
 
-This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
+- **Two endpoint tests.** `tests/test_api.py` covers the API surface. The 27 tools have no
+  unit tests; a tool that silently produces wrong output would not be caught.
+- **The sandbox stops mistakes, not attacks.** Path guards and an absent delete tool protect
+  against an agent that misreads a task. They are not a defence against prompt injection
+  through fetched web content or a scraped page, which is a live path here —
+  `scrape_webpage` and `fetch_data_from_api_and_save` both bring untrusted text into the
+  context that chooses the next tool call.
+- **`clone_git_repo_and_commit` and `install_and_run_script` execute external code.** They
+  are the widest tools in the registry and have no allowlist.
+- **No rate limiting, no auth.** `/run` is unauthenticated. Do not expose it beyond
+  localhost or a trusted network.
+- **Errors collapse to a 500** with the exception message; there is no partial-progress
+  reporting on a multi-step task.
 
-- **Author:** [Sandeep S](https://github.com/sandeepstele)
+---
+
+<p align="center"><sub><b>Sandeep Satheesh</b> · MIT licensed</sub></p>
