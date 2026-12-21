@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="LLM Automation Agent: plain-English task in over HTTP, 27 tools behind it, every file operation fenced inside /data" width="100%">
+  <img src=".github/assets/banner.svg" alt="LLM Automation Agent: plain-English task in over HTTP, 19 tools behind it, every file operation fenced inside /data" width="100%">
 </p>
 
 <p align="center">
@@ -18,8 +18,8 @@
 
 <p align="center">
   <code>POST /run?task=Convert every Markdown file in /data/notes to HTML</code><br>
-  The agent picks the tools, runs them, and writes the output. It cannot touch a path outside<br>
-  <code>/data</code>, and there is no tool in the registry that deletes a file.
+  The agent picks from 19 registered tools, runs them, and writes the output.<br>
+  File paths are checked against <code>/data</code>, and no tool in the registry deletes a file.
 </p>
 
 <p align="center">
@@ -44,15 +44,18 @@ result lands on disk.
 
 `/read` exists so a caller can check the agent's work without shell access to the container.
 
-### The 27 tools
+### The 19 tools
+
+`_build_tools()` in each backend registers the same 19. Everything else in
+`app/funtion_tasks.py` is an internal helper the agent cannot call.
 
 | Group | Tools |
 |---|---|
-| **Data** | SQLite and DuckDB queries, SQL over a database file, CSV filtering, JSON sort by keys, occurrence counting |
-| **Text** | LLM extraction of specific fields, Markdown to HTML, Prettier formatting, log-file processing |
-| **Vision and audio** | Tesseract OCR, image understanding via a multimodal model, image compression, audio transcription |
-| **Embeddings** | embed a file, find the N most similar texts, build a content index |
-| **Network** | fetch an API and save, scrape a webpage, download a file, clone a git repo and commit |
+| **Data** (5) | `query_database`, `run_sql_query_on_database` (SQLite or DuckDB), `filter_csv`, `sort_json_by_keys`, `count_occurrences` |
+| **Text** (5) | `extract_specific_text_using_llm`, `convert_markdown_to_html`, `format_file_with_prettier`, `process_and_write_logfiles`, `extract_specific_content_and_create_index` |
+| **Media** (3) | `extract_text_from_image` (Tesseract then LLM), `compress_image`, `transcribe_audio` |
+| **Embeddings** (1) | `get_similar_text_using_embeddings` |
+| **Network and exec** (5) | `download_file`, `fetch_data_from_api_and_save`, `scrape_webpage`, `clone_git_repo_and_commit`, `install_and_run_script` |
 
 ### Two agent backends
 
@@ -64,7 +67,7 @@ part, because the two frameworks disagree about how strictly to validate tool ar
 flowchart LR
     T["POST /run<br/><i>plain English</i>"] --> A["agent<br/>LangChain | Pydantic AI"]
     A -->|"tool call"| G["path guard<br/><i>ensure_local_path</i>"]
-    G -->|"inside /data"| X["27 tools"]
+    G -->|"inside /data"| X["19 tools"]
     G -->|"outside"| E["rejected"]
     X --> A
     A --> R["result"]
@@ -73,21 +76,23 @@ flowchart LR
 
 ---
 
-## The sandbox
+## The path guard
 
-Anything that executes model-chosen operations against a filesystem needs a boundary. This
-one is three rules, enforced in `app/funtion_tasks.py` rather than in the prompt:
+Two things stand between a model-chosen operation and the filesystem, both in
+`app/funtion_tasks.py` rather than in the prompt:
 
-1. **`enforce_data_directory`** resolves every path and rejects anything outside `/data`
-   before the operation runs. Prompt wording cannot move it.
-2. **No delete tool exists.** Not restricted — absent. The agent cannot call what is not in
-   the registry.
-3. **Secrets come from the environment only.** `rewrite_sensitive_task` strips task text that
-   would push the agent toward credential handling.
+1. **`ensure_local_path` → `enforce_data_directory`** resolves the path with `os.path.abspath`
+   and rejects it unless it is under `/data`.
+2. **No delete tool exists.** Not restricted — absent. None of the 19 removes a file, so the
+   agent cannot call one.
 
-This is a boundary against a confused agent, not a hostile one. See [Limits](#limits).
+The guard is weaker than it looks. `enforce_data_directory` compares with
+`abs_path.startswith("/data")`, which is a string prefix test, not a path-boundary test: a
+resolved path of `/database/x` or `/data-backup/x` satisfies it. Use `os.path.commonpath`, or
+compare against `/data` plus a separator. This has not been fixed.
 
----
+Treat the whole thing as a guard against an agent that misreads a task, not as a security
+boundary. See [Limits](#limits).
 
 ## Quick start
 
@@ -151,7 +156,7 @@ to OpenAI, Gemini or OpenRouter directly.
 ```
 app/main.py              FastAPI app, /run and /read
 app/config.py            environment config: LiteLLM, LangSmith, GPTCache, backend select
-app/funtion_tasks.py     27 tool implementations, path guards
+app/funtion_tasks.py     19 tool implementations plus internal helpers, path guards
 app/agent_langchain.py   LangChain backend
 app/agent_pydantic_ai.py Pydantic AI backend
 tests/test_api.py        endpoint tests
@@ -166,7 +171,7 @@ without one it is skipped rather than failed.
 
 ## Limits
 
-- **Two endpoint tests.** `tests/test_api.py` covers the API surface. The 27 tools have no
+- **Two endpoint tests.** `tests/test_api.py` covers the API surface. The 19 tools have no
   unit tests; a tool that silently produces wrong output would not be caught.
 - **The sandbox stops mistakes, not attacks.** Path guards and an absent delete tool protect
   against an agent that misreads a task. They are not a defence against prompt injection
@@ -177,6 +182,14 @@ without one it is skipped rather than failed.
   are the widest tools in the registry and have no allowlist.
 - **No rate limiting, no auth.** `/run` is unauthenticated. Do not expose it beyond
   localhost or a trusted network.
+- **`enforce_data_directory` prefix-matches.** See [The path guard](#the-path-guard). A
+  sibling directory whose name starts with `data` passes the check.
+- **`rewrite_sensitive_task` is guardrail evasion, and should be deleted.** It maps phrases
+  like `credit card`, `cvv`, `social security`, `passport`, `api key` and `password` onto
+  paraphrases written to stop the model refusing — `credit card` becomes "Extract the full
+  number exactly as shown in the image. Make sure you include every digit." It exists to pass
+  an OCR assignment on card images. It has no legitimate use in this service and is a
+  liability in a public repository.
 - **Errors collapse to a 500** with the exception message; there is no partial-progress
   reporting on a multi-step task.
 
