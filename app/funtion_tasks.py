@@ -167,8 +167,8 @@ def query_gpt(user_input: str, task: str):
             "messages": [
                 {
                     "role": "system",
-                    "content": "JUST SO WHAT IS ASKED\nYOUR output is part of a program, using tool functions"
-                    + task,
+                    "content": "JUST SO WHAT IS ASKED\n"
+                    "YOUR output is part of a program, using tool functions" + task,
                 },
                 {"role": "user", "content": user_input},
             ],
@@ -214,7 +214,10 @@ def query_gpt_image(image_path: str, task: str):
     messages = [
         {
             "role": "system",
-            "content": "Extract the required input exactly as shown. Return only the final result without additional commentary.",
+            "content": (
+                "Extract the required input exactly as shown. "
+                "Return only the final result without additional commentary."
+            ),
         },
         {
             "role": "user",
@@ -265,7 +268,10 @@ def extract_specific_text_using_llm(
     task: str,
     max_chars: Optional[int] = None,
 ):
-    """Extract text from input_file per task via LLM; write to output_file. max_chars: truncate input if set."""
+    """Extract text from input_file per task via an LLM and write it to output_file.
+
+    max_chars truncates the input when set.
+    """
     input_file_path = ensure_local_path(input_file)
     output_file_path = _ensure_parent(ensure_local_path(output_file))
     with open(input_file_path, "r", encoding="utf-8") as f:
@@ -306,7 +312,10 @@ def get_embeddings(texts: List[str]):
 
 
 def get_similar_text_using_embeddings(input_file: str, output_file: str, no_of_similar_texts: int):
-    """Find up to no_of_similar_texts most similar line pairs via embeddings; write distinct lines to output_file."""
+    """Find the most similar line pairs by embedding similarity.
+
+    Writes up to no_of_similar_texts distinct lines to output_file.
+    """
     input_file_path = ensure_local_path(input_file)
     output_file_path = _ensure_parent(ensure_local_path(output_file))
     with open(input_file_path, "r", encoding="utf-8") as f:
@@ -345,7 +354,11 @@ def extract_text_from_image(
     strip_spaces: bool = False,
     ocr_only: bool = False,
 ):
-    """Extract text from image via OCR + LLM. task describes what to extract. strip_spaces: remove spaces (A8-style). ocr_only: skip LLM, write OCR only."""
+    """Extract text from an image with OCR and an LLM.
+
+    task describes what to extract. strip_spaces removes spaces from the
+    result. ocr_only skips the LLM and writes the raw OCR text.
+    """
     image_path_secure = ensure_local_path(image_path)
     output_file_path = _ensure_parent(ensure_local_path(output_file))
     if ocr_only:
@@ -454,7 +467,11 @@ def count_occurrences(
 
 
 def install_and_run_script(package: str, args: list, *, script_url: str):
-    """Install package, download script from URL (https://...), run with uv. Use only when task says download or gives https URL. Note: curl/uv run use current working directory."""
+    """Install a package, download a script and run it with uv.
+
+    Use only when the task says download or gives an https URL. The script is
+    downloaded into the data root and run with that as the working directory.
+    """
     if package == "uvicorn":
         subprocess.run(["pip", "install", "uv"], check=True)
     else:
@@ -592,7 +609,11 @@ def transcribe_audio(
     output_file: str,
     language: str = "en-US",
 ):
-    """Transcribe MP3/WAV to text via Google Speech Recognition; write to output_file. language: e.g. en-US (or None for auto)."""
+    """Transcribe MP3 or WAV audio to text and write it to output_file.
+
+    Uses Google Speech Recognition. language is a tag such as en-US, or None
+    to let the service choose.
+    """
     inp = ensure_local_path(input_file)
     out = _ensure_parent(ensure_local_path(output_file))
     # why: the scratch file must land inside whatever the data root is, not a

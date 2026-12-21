@@ -24,10 +24,10 @@ jobs:
           uv pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Ruff check
-        run: uv run ruff check tests
+        run: uv run ruff check app tests
 
       - name: Ruff format
-        run: uv run ruff format --check tests
+        run: uv run ruff format --check app tests
 
       - name: Pytest
         env:

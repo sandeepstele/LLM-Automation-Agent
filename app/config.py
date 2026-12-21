@@ -1,4 +1,5 @@
 """Environment-based configuration for LLM agent, LiteLLM, LangSmith, GPTCache, etc."""
+
 from __future__ import annotations
 
 import os
@@ -61,7 +62,11 @@ def chat_api_key() -> str:
 
 
 def chat_model() -> str:
-    """Model for chat/embeddings. OpenRouter: LITELLM_MODEL without prefix; else OPENAI_CHAT_MODEL or gpt-4o-mini."""
+    """Model for chat and embeddings.
+
+    On OpenRouter this is LITELLM_MODEL without its prefix; otherwise
+    OPENAI_CHAT_MODEL, defaulting to gpt-4o-mini.
+    """
     if use_openrouter():
         m = LITELLM_MODEL.strip().lower().replace("openrouter/", "", 1)
         return m or "openai/gpt-4o-mini"

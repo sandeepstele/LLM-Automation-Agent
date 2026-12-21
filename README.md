@@ -182,9 +182,13 @@ tests/test_api.py        endpoint tests, /run stubbed and /read live
 .github/workflows/ci.yml Ruff check and format, pytest, Docker build
 ```
 
-CI runs Ruff (check and format), pytest (**151 passing, 1 skipped** without a key) and a
-Docker build on every push and pull request. Coverage is 88% on `funtion_tasks.py` and 86%
-overall.
+CI runs Ruff (check and format) over **both `app/` and `tests/`**, pytest (**151 passing, 1
+skipped** without a key) and a Docker build on every push and pull request. Coverage is 88%
+on `funtion_tasks.py` and 86% overall.
+
+The tool descriptions the model reads are byte-identical before and after the lint pass; the
+four long ones in the Pydantic AI backend carry `# noqa: E501` rather than being rewrapped,
+because pydantic-ai builds each tool's description from its docstring.
 The agent smoke test needs `OPENROUTER_API_KEY` or `OPENAI_API_KEY` as a repository secret;
 without one it is skipped rather than failed.
 
