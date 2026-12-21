@@ -24,20 +24,17 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import dotenv
 import duckdb
 import ffmpeg
-import httpx
+import markdown
 import numpy as np
 import pytesseract
 import requests
+import speech_recognition as sr
 from bs4 import BeautifulSoup
 from dateutil.parser import parse
 from PIL import Image
-from pydub import AudioSegment
-import speech_recognition as sr
-
-import dotenv
-import markdown
 
 from config import chat_api_key, chat_base_url, chat_model, setup_litellm_env
 
@@ -47,8 +44,23 @@ RUNNING_IN_DOCKER = os.path.exists("/.dockerenv")
 logging.basicConfig(level=logging.INFO)
 
 
+DEFAULT_DATA_DIR = "/data"
+
+
+def data_root() -> str:
+    """Return the directory every tool is confined to.
+
+    Reads DATA_DIR each call rather than at import, so a test or a caller can
+    repoint it with monkeypatch.setenv without reloading the module.
+
+    Returns:
+        Absolute path of the data root, symlinks resolved. Default /data.
+    """
+    return os.path.realpath(os.environ.get("DATA_DIR") or DEFAULT_DATA_DIR)
+
+
 def enforce_data_directory(path: str) -> str:
-    """Ensure the given path resolves to a location inside /data.
+    """Ensure the given path resolves to a location inside the data root.
 
     Args:
         path: Path to check. Need not exist; the missing tail resolves lexically.
@@ -57,27 +69,67 @@ def enforce_data_directory(path: str) -> str:
         The resolved absolute path, with symlinks and '..' segments collapsed.
 
     Raises:
-        ValueError: If the resolved path is not /data or a descendant of it.
+        ValueError: If the resolved path is not the data root or a descendant.
     """
-    allowed_root = os.path.realpath("/data")
+    allowed_root = data_root()
     abs_path = os.path.realpath(path)
-    # why: the previous check was abs_path.startswith(allowed_root), a string
+    # why: the original check was abs_path.startswith(allowed_root), a string
     # prefix test that accepts any sibling whose name merely begins with the
     # root -- /data-backup/x and /database/x both passed. commonpath compares
     # whole path components, so only real descendants pass. realpath (not
-    # abspath) also resolves symlinks, closing a link out of /data.
+    # abspath) also resolves symlinks, closing a link out of the root.
     if abs_path != allowed_root and os.path.commonpath([abs_path, allowed_root]) != allowed_root:
-        raise ValueError(f"Access denied: {abs_path} is outside the allowed directory {allowed_root}")
+        raise ValueError(
+            f"Access denied: {abs_path} is outside the allowed directory {allowed_root}"
+        )
     return abs_path
 
 
 def ensure_local_path(path: str) -> str:
-    """Resolve path (Docker vs local) and enforce /data."""
-    if (not RUNNING_IN_CODESPACES) and RUNNING_IN_DOCKER:
-        return enforce_data_directory(path)
-    local_path = path.lstrip("/")
-    full_path = os.path.abspath(os.path.join(os.getcwd(), local_path))
-    return enforce_data_directory(full_path)
+    """Map a task-supplied path onto the data root and enforce the boundary.
+
+    The agent is prompted to work in /data, so '/data/x.txt' is the usual
+    input. That literal prefix is rewritten onto whatever data_root() is, which
+    lets the same tool code run in Docker (root really is /data) and under test
+    (root is a temporary directory). A relative path is taken as root-relative.
+
+    Args:
+        path: Absolute '/data/...' path, or a path relative to the data root.
+
+    Returns:
+        The resolved absolute path inside the data root.
+
+    Raises:
+        ValueError: If the path escapes the data root.
+    """
+    # why: the original resolved relative paths against os.getcwd() and then
+    # required the result to be under /data. Outside Docker those two branches
+    # contradicted each other and every tool raised Access denied, so nothing
+    # ran locally or under test.
+    root = data_root()
+    p = os.path.normpath(path)
+    if p == DEFAULT_DATA_DIR:
+        p = root
+    elif p.startswith(DEFAULT_DATA_DIR + os.sep):
+        p = os.path.join(root, p[len(DEFAULT_DATA_DIR) + 1 :])
+    elif not os.path.isabs(p):
+        p = os.path.join(root, p)
+    return enforce_data_directory(p)
+
+
+def _ensure_parent(path: str) -> str:
+    """Create the parent directory of path if it is missing.
+
+    Args:
+        path: A file path inside the data root.
+
+    Returns:
+        The same path, unchanged.
+    """
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    return path
 
 
 def format_file_with_prettier(file_path: str, prettier_version: str):
@@ -89,15 +141,18 @@ def format_file_with_prettier(file_path: str, prettier_version: str):
             os.makedirs(d, exist_ok=True)
         with open(input_file_path, "w", encoding="utf-8") as f:
             f.write("# Sample Markdown\nThis is a sample markdown file.")
+    # why: shell=True with a list argv passes only the first element to the
+    # shell on POSIX and makes the rest $0, $1... so prettier never saw the
+    # file and the step silently did nothing.
     result = subprocess.run(
-        ["npx", f"prettier@{prettier_version}", "--write", input_file_path],
+        ["npx", "--yes", f"prettier@{prettier_version}", "--write", input_file_path],
         capture_output=True,
         text=True,
-        shell=True,
     )
     if result.returncode != 0:
         logging.error("Prettier failed: %s", result.stderr)
         raise RuntimeError(f"Prettier failed with exit code {result.returncode}")
+
 
 def query_gpt(user_input: str, task: str):
     setup_litellm_env()
@@ -110,13 +165,18 @@ def query_gpt(user_input: str, task: str):
         json={
             "model": model,
             "messages": [
-                {"role": "system", "content": "JUST SO WHAT IS ASKED\nYOUR output is part of a program, using tool functions" + task},
+                {
+                    "role": "system",
+                    "content": "JUST SO WHAT IS ASKED\nYOUR output is part of a program, using tool functions"
+                    + task,
+                },
                 {"role": "user", "content": user_input},
             ],
         },
     )
     resp.raise_for_status()
     return resp.json()
+
 
 def extract_text_with_tesseract(image_path: str, lang: Optional[str] = None) -> str:
     """Extract text from the image using Tesseract OCR. lang: e.g. eng (optional)."""
@@ -132,6 +192,7 @@ def extract_text_with_tesseract(image_path: str, lang: Optional[str] = None) -> 
     except Exception as e:
         logging.error("OCR extraction failed: %s", e)
         return ""
+
 
 def _image_format_from_path(path: str) -> str:
     """Infer image format from path; fallback to png."""
@@ -151,13 +212,22 @@ def query_gpt_image(image_path: str, task: str):
     with open(image_path, "rb") as f:
         base64_image = base64.b64encode(f.read()).decode("utf-8")
     messages = [
-        {"role": "system", "content": "Extract the required input exactly as shown. Return only the final result without additional commentary."},
-        {"role": "user", "content": f"{task}. Here is the OCR extracted text from the image: {ocr_text}"},
+        {
+            "role": "system",
+            "content": "Extract the required input exactly as shown. Return only the final result without additional commentary.",
+        },
+        {
+            "role": "user",
+            "content": f"{task}. Here is the OCR extracted text from the image: {ocr_text}",
+        },
         {
             "role": "user",
             "content": [
                 {"type": "text", "text": "Additionally, please refer to the image:"},
-                {"type": "image_url", "image_url": {"url": f"data:image/{image_format};base64,{base64_image}"}},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/{image_format};base64,{base64_image}"},
+                },
             ],
         },
     ]
@@ -173,7 +243,7 @@ def query_gpt_image(image_path: str, task: str):
 def query_database(db_file: str, output_file: str, query: str, query_params: Tuple):
     """Run a SQL query on SQLite and write the single result to output_file."""
     db_file_path = ensure_local_path(db_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     conn = sqlite3.connect(db_file_path)
     cursor = conn.cursor()
     try:
@@ -187,6 +257,8 @@ def query_database(db_file: str, output_file: str, query: str, query_params: Tup
         raise
     finally:
         conn.close()
+
+
 def extract_specific_text_using_llm(
     input_file: str,
     output_file: str,
@@ -195,7 +267,7 @@ def extract_specific_text_using_llm(
 ):
     """Extract text from input_file per task via LLM; write to output_file. max_chars: truncate input if set."""
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     with open(input_file_path, "r", encoding="utf-8") as f:
         text_info = f.read()
     if max_chars is not None and len(text_info) > max_chars:
@@ -210,11 +282,15 @@ def extract_specific_text_using_llm(
             return
         except requests.exceptions.RequestException as e:
             if attempt == 0:
-                logging.warning("extract_specific_text_using_llm: attempt 1 failed, retrying: %s", e)
+                logging.warning(
+                    "extract_specific_text_using_llm: attempt 1 failed, retrying: %s", e
+                )
                 time.sleep(1)
             else:
                 logging.error("extract_specific_text_using_llm failed: %s", e)
                 raise RuntimeError("Extract failed after retry.") from e
+
+
 def get_embeddings(texts: List[str]):
     setup_litellm_env()
     base = chat_base_url().rstrip("/")
@@ -232,7 +308,7 @@ def get_embeddings(texts: List[str]):
 def get_similar_text_using_embeddings(input_file: str, output_file: str, no_of_similar_texts: int):
     """Find up to no_of_similar_texts most similar line pairs via embeddings; write distinct lines to output_file."""
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     with open(input_file_path, "r", encoding="utf-8") as f:
         documents = [line.strip() for line in f.readlines()]
     if not documents:
@@ -260,6 +336,8 @@ def get_similar_text_using_embeddings(input_file: str, output_file: str, no_of_s
                     break
     with open(output_file_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines_out))
+
+
 def extract_text_from_image(
     image_path: str,
     output_file: str,
@@ -269,7 +347,7 @@ def extract_text_from_image(
 ):
     """Extract text from image via OCR + LLM. task describes what to extract. strip_spaces: remove spaces (A8-style). ocr_only: skip LLM, write OCR only."""
     image_path_secure = ensure_local_path(image_path)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     if ocr_only:
         content = extract_text_with_tesseract(image_path_secure)
     else:
@@ -278,13 +356,15 @@ def extract_text_from_image(
     if strip_spaces:
         content = content.replace(" ", "")
     with open(output_file_path, "w", encoding="utf-8") as f:
-        f.write(content)       
+        f.write(content)
+
+
 def extract_specific_content_and_create_index(
     input_file: str, output_file: str, extension: str, content_marker: str
 ):
     """Index files by extension; extract first content_marker line per file; write JSON index."""
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     pattern = os.path.join(input_file_path, "**", f"*{extension}")
     extension_files = glob.glob(pattern, recursive=True)
     index: Dict[str, str] = {}
@@ -293,17 +373,21 @@ def extract_specific_content_and_create_index(
         with open(fp, "r", encoding="utf-8") as f:
             for line in f:
                 if line.startswith(content_marker):
-                    title = line.lstrip(content_marker).strip()
+                    # why: lstrip() strips a character SET, so lstrip("## ")
+                    # also ate leading '#' and spaces belonging to the title.
+                    title = line[len(content_marker) :].strip()
                     break
         index[os.path.relpath(fp, input_file_path)] = title or ""
     with open(output_file_path, "w", encoding="utf-8") as jf:
         json.dump(index, jf, indent=2, sort_keys=True)
+
+
 def process_and_write_logfiles(
     input_file: str, output_file: str, num_logs: int = 10, num_of_lines: int = 1
 ):
     """Process num_logs most recent log files; write num_of_lines from each to output_file."""
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     log_files = glob.glob(os.path.join(input_file_path, "*.log"))
     log_files.sort(key=os.path.getmtime, reverse=True)
     recent = log_files[:num_logs]
@@ -315,14 +399,18 @@ def process_and_write_logfiles(
                     if not line:
                         break
                     out.write(line)
+
+
 def sort_json_by_keys(input_file: str, output_file: str, keys: list):
     """Sort JSON array by keys; write to output_file."""
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     with open(input_file_path, "r", encoding="utf-8") as f:
         data = json.load(f)
     with open(output_file_path, "w", encoding="utf-8") as f:
-        json.dump(sorted(data, key=lambda x: tuple(x[k] for k in keys)), f)                       
+        json.dump(sorted(data, key=lambda x: tuple(x[k] for k in keys)), f)
+
+
 def count_occurrences(
     input_file: str,
     output_file: str,
@@ -336,7 +424,7 @@ def count_occurrences(
     if date_component in ("weekday", "month", "year") and target_value is None:
         raise ValueError("target_value required for weekday/month/year.")
     input_file_path = ensure_local_path(input_file)
-    output_file_path = ensure_local_path(output_file)
+    output_file_path = _ensure_parent(ensure_local_path(output_file))
     count = 0
     with open(input_file_path, "r", encoding="utf-8") as f:
         for line in f:
@@ -363,22 +451,30 @@ def count_occurrences(
                 count += 1
     with open(output_file_path, "w", encoding="utf-8") as f:
         f.write(str(count))
+
+
 def install_and_run_script(package: str, args: list, *, script_url: str):
     """Install package, download script from URL (https://...), run with uv. Use only when task says download or gives https URL. Note: curl/uv run use current working directory."""
     if package == "uvicorn":
         subprocess.run(["pip", "install", "uv"], check=True)
     else:
         subprocess.run(["pip", "install", package], check=True)
-    subprocess.run(["curl", "-O", script_url], check=True)
+    # why: curl -O writes to the process working directory, which is outside
+    # the data root, so this tool escaped the sandbox every time it ran.
+    root = data_root()
+    os.makedirs(root, exist_ok=True)
     script_name = script_url.rstrip("/").split("/")[-1]
-    cmd = ["uv", "run", script_name] + ([a for a in args] if args else [])
-    subprocess.run(cmd, check=True)
+    script_path = enforce_data_directory(os.path.join(root, script_name))
+    subprocess.run(["curl", "-fsSL", "-o", script_path, script_url], check=True)
+    cmd = ["uv", "run", script_path] + ([str(a) for a in args] if args else [])
+    subprocess.run(cmd, check=True, cwd=root)
+
 
 def fetch_data_from_api_and_save(
     url: str, output_file: str, generated_prompt: str, params: Optional[Dict[str, Any]] = None
 ):
     """GET URL and save JSON to output_file; if GET fails and params has headers/data, try POST."""
-    out_path = ensure_local_path(output_file)
+    out_path = _ensure_parent(ensure_local_path(output_file))
     err: Optional[Exception] = None
     try:
         r = requests.get(url)
@@ -401,12 +497,40 @@ def fetch_data_from_api_and_save(
             logging.warning("POST %s failed: %s", url, e)
     raise RuntimeError(f"Fetch failed: {err}") from err
 
+
 def clone_git_repo_and_commit(repo_url: str, output_dir: str, commit_message: str):
     """Clone repo to output_dir, add all, commit with message."""
-    out_path = ensure_local_path(output_dir)
+    out_path = _ensure_parent(ensure_local_path(output_dir))
+    if os.path.isdir(out_path) and os.listdir(out_path):
+        raise ValueError(f"Refusing to clone into non-empty directory: {out_path}")
     subprocess.run(["git", "clone", repo_url, out_path], check=True)
-    subprocess.run(["git", "add", "."], cwd=out_path, check=True)
-    subprocess.run(["git", "commit", "-m", commit_message], cwd=out_path, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=out_path, check=True)
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=out_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if not status.stdout.strip():
+        logging.info("clone_git_repo_and_commit: nothing to commit in %s", out_path)
+        return
+    # why: a fresh clone in a container has no user.email, so commit exits 128.
+    # Set it on this invocation only rather than touching global config.
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=llm-automation-agent",
+            "-c",
+            "user.email=llm-automation-agent@localhost",
+            "commit",
+            "-m",
+            commit_message,
+        ],
+        cwd=out_path,
+        check=True,
+    )
 
 
 def run_sql_query_on_database(
@@ -414,7 +538,7 @@ def run_sql_query_on_database(
 ):
     """Run SQL on SQLite or DuckDB; write rows to output_file."""
     db_path = ensure_local_path(database_file)
-    out_path = ensure_local_path(output_file)
+    out_path = _ensure_parent(ensure_local_path(output_file))
     conn = None
     try:
         conn = sqlite3.connect(db_path) if is_sqlite else duckdb.connect(db_path)
@@ -437,7 +561,7 @@ def scrape_webpage(url: str, output_file: str):
     r = requests.get(url)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
-    out_path = ensure_local_path(output_file)
+    out_path = _ensure_parent(ensure_local_path(output_file))
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(soup.prettify())
 
@@ -445,12 +569,23 @@ def scrape_webpage(url: str, output_file: str):
 def compress_image(input_file: str, output_file: str, quality: int = 50):
     """Save image at input_file to output_file with given quality (1-95)."""
     inp = ensure_local_path(input_file)
-    out = ensure_local_path(output_file)
-    d = os.path.dirname(out)
-    if d:
-        os.makedirs(d, exist_ok=True)
+    out = _ensure_parent(ensure_local_path(output_file))
     img = Image.open(inp)
-    img.save(out, quality=quality)
+    fmt = (os.path.splitext(out)[1].lstrip(".") or "png").lower()
+    if fmt in ("jpg", "jpeg"):
+        # why: Pillow raises OSError saving an RGBA or P image as JPEG, which
+        # has no alpha channel. Flatten onto white first.
+        if img.mode in ("RGBA", "LA", "P"):
+            img = img.convert("RGBA")
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            bg.paste(img, mask=img.split()[-1])
+            img = bg
+        img.save(out, quality=quality, optimize=True)
+    else:
+        # why: quality is meaningless for PNG and other lossless formats;
+        # passing it is harmless but optimize is what actually shrinks them.
+        img.save(out, optimize=True)
+
 
 def transcribe_audio(
     input_file: str,
@@ -459,10 +594,12 @@ def transcribe_audio(
 ):
     """Transcribe MP3/WAV to text via Google Speech Recognition; write to output_file. language: e.g. en-US (or None for auto)."""
     inp = ensure_local_path(input_file)
-    out = ensure_local_path(output_file)
-    data_dir = enforce_data_directory("/data")
-    temp_wav = os.path.join(data_dir, "temp_transcribe.wav")
-    os.makedirs(data_dir, exist_ok=True)
+    out = _ensure_parent(ensure_local_path(output_file))
+    # why: the scratch file must land inside whatever the data root is, not a
+    # hardcoded /data, or the tool breaks wherever the root has been repointed.
+    root = data_root()
+    os.makedirs(root, exist_ok=True)
+    temp_wav = os.path.join(root, "temp_transcribe.wav")
     rec = sr.Recognizer()
     try:
         try:
@@ -488,7 +625,7 @@ def transcribe_audio(
         d = os.path.dirname(out)
         if d:
             os.makedirs(d, exist_ok=True)
-        with open(out, "w", encoding="utf-8") as f:
+        with open(_ensure_parent(out), "w", encoding="utf-8") as f:
             f.write(text)
     finally:
         if os.path.exists(temp_wav):
@@ -501,17 +638,17 @@ def transcribe_audio(
 def convert_markdown_to_html(input_file: str, output_file: str):
     """Convert Markdown to HTML (extra, codehilite, toc); write to output_file."""
     inp = ensure_local_path(input_file)
-    out = ensure_local_path(output_file)
+    out = _ensure_parent(ensure_local_path(output_file))
     with open(inp, "r", encoding="utf-8") as f:
         md = f.read()
     html = markdown.markdown(
         md,
         extensions=["extra", "codehilite", "toc"],
-        extension_configs={"codehilite": {"linenums": False, "guess_lang": False}, "toc": {"permalink": True}},
+        extension_configs={
+            "codehilite": {"linenums": False, "guess_lang": False},
+            "toc": {"permalink": True},
+        },
     )
-    d = os.path.dirname(out)
-    if d:
-        os.makedirs(d, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(html)
 
@@ -519,15 +656,12 @@ def convert_markdown_to_html(input_file: str, output_file: str):
 def filter_csv(input_file: str, column: str, value: str, output_file: str):
     """Filter CSV by column=value; write matching rows as JSON to output_file."""
     inp = ensure_local_path(input_file)
-    out = ensure_local_path(output_file)
+    out = _ensure_parent(ensure_local_path(output_file))
     results = []
     with open(inp, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             if column in row and row[column] == value:
                 results.append(row)
-    d = os.path.dirname(out)
-    if d:
-        os.makedirs(d, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
 
@@ -536,10 +670,7 @@ def download_file(url: str, output_path: str) -> str:
     """Download URL to output_path."""
     r = requests.get(url)
     r.raise_for_status()
-    out = ensure_local_path(output_path)
-    d = os.path.dirname(out)
-    if d:
-        os.makedirs(d, exist_ok=True)
+    out = _ensure_parent(ensure_local_path(output_path))
     with open(out, "wb") as f:
         f.write(r.content)
     return out

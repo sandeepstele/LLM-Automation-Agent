@@ -82,14 +82,16 @@ Two things stand between a model-chosen operation and the filesystem, both in
 `app/funtion_tasks.py` rather than in the prompt:
 
 1. **`ensure_local_path` → `enforce_data_directory`** resolves the path with
-   `os.path.realpath` and rejects it unless it is `/data` or a descendant.
+   `os.path.realpath` and rejects it unless it is the data root or a descendant. The agent
+   is prompted to work in `/data`, and that literal prefix is rewritten onto whatever
+   `data_root()` returns, so the same tool code runs in the container and under test.
 2. **No delete tool exists.** Not restricted — absent. None of the 19 removes a file, so the
    agent cannot call one.
 
 The comparison is on path components, not on the string:
 
 ```python
-allowed_root = os.path.realpath("/data")
+allowed_root = data_root()                 # DATA_DIR, default /data
 abs_path = os.path.realpath(path)
 if abs_path != allowed_root and os.path.commonpath([abs_path, allowed_root]) != allowed_root:
     raise ValueError(...)
@@ -98,8 +100,10 @@ if abs_path != allowed_root and os.path.commonpath([abs_path, allowed_root]) != 
 This replaced `abs_path.startswith("/data")`, which was a string prefix test and accepted any
 sibling whose name merely began with the root — `/data-backup/x`, `/database/x` and `/datax`
 all passed. `realpath` rather than `abspath` also resolves symlinks, so a link planted inside
-`/data` cannot point out of it. [`tests/test_path_guard.py`](tests/test_path_guard.py) holds
-the regression cases.
+the root cannot point out of it. [`tests/test_path_guard.py`](tests/test_path_guard.py) holds
+the unit cases and [`tests/test_sandbox.py`](tests/test_sandbox.py) asserts every tool that
+takes a path actually calls the guard — 81 cases, because a correct guard is no use if a
+tool forgets to use it.
 
 It is still a guard against an agent that misreads a task, not a security boundary. See
 [Limits](#limits).
@@ -145,6 +149,7 @@ podman run --rm -e OPENAI_API_KEY=$OPENAI_API_KEY -p 8000:8000 llm-automation-ag
 
 | Variable | Purpose |
 |---|---|
+| `DATA_DIR` | Directory every tool is confined to. Default `/data` |
 | `OPENAI_API_KEY` | OpenAI key, required for the default model |
 | `OPENAI_API_BASE` | API base URL, default `https://api.openai.com/v1` |
 | `GOOGLE_API_KEY` | Google key when using Gemini through LiteLLM |
@@ -169,13 +174,17 @@ app/config.py            environment config: LiteLLM, LangSmith, GPTCache, backe
 app/funtion_tasks.py     19 tool implementations plus internal helpers, path guards
 app/agent_langchain.py   LangChain backend
 app/agent_pydantic_ai.py Pydantic AI backend
-tests/test_api.py        endpoint tests
-tests/test_path_guard.py 15 cases for the /data boundary
+tests/conftest.py        temporary data root, request stubs, no-network guard
+tests/test_tools.py      62 cases, one group per tool
+tests/test_sandbox.py    81 cases: every path tool refuses to escape the root
+tests/test_path_guard.py 15 cases for enforce_data_directory itself
+tests/test_api.py        endpoint tests, /run stubbed and /read live
 .github/workflows/ci.yml Ruff check and format, pytest, Docker build
 ```
 
-CI runs Ruff (check and format), pytest (16 passing, 1 skipped without a key), and a Docker
-build on every push and pull request.
+CI runs Ruff (check and format), pytest (**151 passing, 1 skipped** without a key) and a
+Docker build on every push and pull request. Coverage is 88% on `funtion_tasks.py` and 86%
+overall.
 The agent smoke test needs `OPENROUTER_API_KEY` or `OPENAI_API_KEY` as a repository secret;
 without one it is skipped rather than failed.
 
@@ -183,9 +192,10 @@ without one it is skipped rather than failed.
 
 ## Limits
 
-- **The 19 tools have no unit tests.** `tests/test_path_guard.py` covers the path guard and
-  `tests/test_api.py` the API surface, but a tool that silently produces wrong output would
-  not be caught.
+- **Network and model calls are stubbed, not exercised.** The tests cover each tool's own
+  logic against a temporary data root; they do not prove the live OpenAI, OpenRouter,
+  Tesseract, ffmpeg or Google Speech paths work. `test_run_smoke_openrouter` is the only
+  live check and it skips without a key.
 - **The sandbox stops mistakes, not attacks.** Path guards and an absent delete tool protect
   against an agent that misreads a task. They are not a defence against prompt injection
   through fetched web content or a scraped page, which is a live path here —

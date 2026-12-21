@@ -8,3 +8,6 @@ src = ["app", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["app"]
+markers = [
+    "allow_network: test is permitted to make a real network request",
+]
