@@ -192,7 +192,11 @@ def _get_agent():
         target_value: Optional[int] = None,
         custom_pattern: Optional[str] = None,
     ) -> str:
-        """Count date components or regex pattern in file; write count to output file."""
+        """Count date components or regex pattern in file; write count to output file.
+
+        target_value for weekday is Monday=0, Tuesday=1, Wednesday=2, Thursday=3,
+        Friday=4, Saturday=5, Sunday=6. For month use 1-12, for year the full year.
+        """
         count_occurrences(input_file, output_file, date_component, target_value, custom_pattern)
         return f"Count written to {output_file}"
 

@@ -104,3 +104,39 @@ def test_both_backends_register_the_same_tools():
     missing = [n for n in langchain_names if f"def {n}_tool(" not in source]
     assert not missing, f"missing from the pydantic_ai backend: {missing}"
     assert len(langchain_names) == 19
+
+
+def test_every_langchain_tool_returns_a_string_to_the_model(data_dir, monkeypatch, write):
+    """Regression: 14 of 19 tools returned None, which reaches the model as "None".
+
+    In a live run against claude-haiku-5-5 the agent could not tell whether
+    count_occurrences had succeeded, spent a turn calling a second tool to
+    check, and then failed the request. _tool now turns a None return into a
+    confirmation naming the output path.
+    """
+    import agent_langchain
+
+    write("dates.txt", "2024-01-03\n2024-01-10\n")
+    tool = next(t for t in agent_langchain._build_tools() if t.name == "count_occurrences")
+    result = tool.func(
+        input_file="/data/dates.txt",
+        output_file="/data/n.txt",
+        date_component="weekday",
+        target_value=2,
+    )
+    assert isinstance(result, str) and result
+    assert "/data/n.txt" in result or "n.txt" in result
+
+
+def test_count_occurrences_description_states_the_weekday_convention():
+    """Regression: the model passed 3 for Wednesday and silently counted Thursdays.
+
+    datetime.weekday() is Monday=0, so Wednesday is 2. The description has to
+    say so, because nothing in the signature reveals the convention.
+    """
+    import agent_langchain
+
+    desc = next(
+        t.description for t in agent_langchain._build_tools() if t.name == "count_occurrences"
+    )
+    assert "Monday=0" in desc and "Wednesday=2" in desc

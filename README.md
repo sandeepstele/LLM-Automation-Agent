@@ -182,7 +182,7 @@ tests/test_api.py        endpoint tests, /run stubbed and /read live
 .github/workflows/ci.yml Ruff check and format, pytest, Docker build
 ```
 
-CI runs Ruff (check and format) over **both `app/` and `tests/`**, pytest (**151 passing, 1
+CI runs Ruff (check and format) over **both `app/` and `tests/`**, pytest (**153 passing, 1
 skipped** without a key) and a Docker build on every push and pull request. Coverage is 88%
 on `funtion_tasks.py` and 86% overall.
 
@@ -194,9 +194,41 @@ without one it is skipped rather than failed.
 
 ---
 
+## Verified against a live model
+
+The unit tests stub every model call, so they cannot catch a tool the model misuses. The
+agent loop was run end to end against `claude-haiku-5-5` through LiteLLM. That found two
+bugs no amount of stubbed testing would have:
+
+| Found | Fix |
+|---|---|
+| **14 of 19 tools returned `None`**, which reaches the model as the string `"None"`. Asked to count Wednesdays, the agent could not tell whether the tool had worked, spent a turn calling a second tool to check, and failed the request | `_tool` now turns a `None` return into a confirmation naming the output path |
+| **The model passed `target_value: 3` for Wednesday** and silently counted Thursdays. `datetime.weekday()` is Monday=0, so Wednesday is 2, and nothing in the signature or description said so | The convention is now stated in the tool description, both backend docstrings and the function docstring |
+
+Before and after, same task and same model:
+
+```
+before   target_value: 3   ->  wrote "1"   status error     2 turns
+after    target_value: 2   ->  wrote "3"   status success   1 turn
+```
+
+Four tasks now run clean, each selecting the right tool first time:
+`count_occurrences`, `convert_markdown_to_html`, `filter_csv`,
+`run_sql_query_on_database`. Both regressions are pinned in
+[`tests/test_sandbox.py`](tests/test_sandbox.py).
+
+---
+
 ## Limits
 
-- **Network and model calls are stubbed, not exercised.** The tests cover each tool's own
+- **Most model calls are stubbed.** The agent loop was exercised live (see below), but
+  `query_gpt`, `query_gpt_image` and `get_embeddings` were not: they post directly to
+  `chat_base_url()`, which resolves to OpenAI or OpenRouter only. Tesseract, ffmpeg, Node
+  and Google Speech are likewise unproven here.
+- **`run_sql_query_on_database` writes Python tuple reprs**, so a one-column sum lands in
+  the file as `(4,)` rather than `4`. That is what the tool documents, but it is rarely what
+  a caller wants.
+- **Historic note on stubs:** The tests cover each tool's own
   logic against a temporary data root; they do not prove the live OpenAI, OpenRouter,
   Tesseract, ffmpeg or Google Speech paths work. `test_run_smoke_openrouter` is the only
   live check and it skips without a key.

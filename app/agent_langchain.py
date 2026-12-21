@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 from typing import Any, Optional
 
@@ -96,7 +98,24 @@ def _download_file_tool(url: str, output_path: str) -> str:
 
 def _build_tools() -> list:
     def _tool(name: str, desc: str, func: Any) -> Any:
-        return StructuredTool.from_function(name=name, description=desc, func=func)
+        # why: most tools in funtion_tasks write a file and return None, which
+        # reaches the model as the string "None". It cannot then tell success
+        # from failure, and in testing it burned a turn calling a second tool
+        # to check, then failed. Turn a None return into a confirmation that
+        # names the output path.
+        @functools.wraps(func)
+        def _confirming(*args: Any, **kwargs: Any) -> Any:
+            result = func(*args, **kwargs)
+            if result is not None:
+                return result
+            target = kwargs.get("output_file") or kwargs.get("output_path")
+            if target is None:
+                bound = inspect.signature(func).bind_partial(*args, **kwargs)
+                bound.apply_defaults()
+                target = bound.arguments.get("output_file") or bound.arguments.get("output_path")
+            return f"{name} completed; wrote {target}" if target else f"{name} completed"
+
+        return StructuredTool.from_function(name=name, description=desc, func=_confirming)
 
     return [
         _tool(
@@ -168,7 +187,11 @@ def _build_tools() -> list:
         ),
         _tool(
             "count_occurrences",
-            "Count date components or regex pattern in file; write count to output file.",
+            (
+                "Count date components or regex pattern in file; write count to output file. "
+                "target_value for weekday is Monday=0, Tuesday=1, Wednesday=2, Thursday=3, "
+                "Friday=4, Saturday=5, Sunday=6. For month use 1-12, for year the full year."
+            ),
             count_occurrences,
         ),
         _tool(

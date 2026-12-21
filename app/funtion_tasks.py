@@ -431,7 +431,21 @@ def count_occurrences(
     target_value: Optional[int] = None,
     custom_pattern: Optional[str] = None,
 ):
-    """Count date components or regex matches in file; write count to output_file."""
+    """Count date components or regex matches in a file and write the count.
+
+    Args:
+        input_file: File to scan, one candidate per line.
+        output_file: Where the count is written.
+        date_component: One of weekday, month, year, leap_year.
+        target_value: Required for weekday, month and year. weekday follows
+            datetime.weekday(): Monday=0 through Sunday=6. month is 1-12.
+        custom_pattern: Regular expression; a line matching it is counted and
+            no date parsing is attempted for that line.
+
+    Raises:
+        ValueError: If neither custom_pattern nor date_component is given, or
+            if a component needing target_value is given without one.
+    """
     if not custom_pattern and not date_component:
         raise ValueError("Provide either custom_pattern or date_component.")
     if date_component in ("weekday", "month", "year") and target_value is None:
