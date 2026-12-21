@@ -35,8 +35,8 @@ def test_allows_data_and_its_descendants(path):
     "path",
     [
         "/data-backup/secret.txt",  # sibling: passed the old prefix test
-        "/database/dump.sql",       # sibling: passed the old prefix test
-        "/datax",                   # sibling: passed the old prefix test
+        "/database/dump.sql",  # sibling: passed the old prefix test
+        "/datax",  # sibling: passed the old prefix test
         "/etc/passwd",
         "/data/../etc/passwd",
         "/data/../../root/.ssh/id_rsa",
